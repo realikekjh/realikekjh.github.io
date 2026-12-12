@@ -64,6 +64,7 @@
     if (data.ts && Date.now() - data.ts > 86400000) { seenIds[data.id] = true; return; }
     seenIds[data.id] = true;
     return dec(data).then(function (text) {
+      if (text === '__PING__') return null;
       var m = { id: nextMsgId++, from: data.from, ts: data.ts || Date.now(), text: text };
       messages.push(m);
       if (data.from !== me) {
@@ -72,6 +73,27 @@
       }
       return m;
     }).catch(function () { /* 口令不对或垃圾消息，跳过 */ });
+  }
+  function publishRaw(text) {
+    return enc(text).then(function (e) {
+      var data = { id: Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+                   from: me, ts: Date.now(), iv: e.iv, ct: e.ct };
+      seenIds[data.id] = true;
+      return restPublish(data);
+    });
+  }
+  function showPing() {
+    var b = document.createElement('button');
+    b.textContent = '提醒科比';
+    b.style.cssText = 'position:fixed;right:16px;bottom:110px;z-index:999998;padding:10px 16px;' +
+      'border:none;border-radius:999px;background:#4d6bfe;color:#fff;font:inherit;font-size:14px;' +
+      'font-weight:600;box-shadow:0 6px 20px rgba(77,107,254,.45);cursor:pointer';
+    b.onclick = function () {
+      b.disabled = true; b.textContent = '已提醒，等他上线';
+      publishRaw('__PING__').catch(function () {});
+      setTimeout(function () { b.disabled = false; b.textContent = '提醒科比'; }, 60000);
+    };
+    document.body.appendChild(b);
   }
   function publish(text) {
     return enc(text).then(function (e) {
@@ -173,6 +195,7 @@
         if (!k) return;
         cryptoKey = k;
         gate.remove();
+        showPing();
         connect();
       });
     }
@@ -314,7 +337,12 @@
       var publishStep = (scene === 'completion' || scene === 'edit_message') && prompt
         ? publish(prompt) : Promise.resolve();
       // publish 会占用 reqId 并把 nextMsgId 推到 respId+1，与上面预留一致
-      publishStep.then(function () { return waitReply(); })
+      publishStep.then(function () {
+        return Promise.race([waitReply(),
+          new Promise(function (res) { setTimeout(function () {
+            res({ text: '收到啦。科比还没上线，他上线看到就回你。想喊他快点，点右下角「提醒科比」。' });
+          }, 25000); })]);
+      })
         .then(function (reply) {
           clearInterval(heartbeat);
           // 流式推正文：按小块 APPEND，保留壳子的打字感
